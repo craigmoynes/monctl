@@ -1,157 +1,115 @@
+use monctl_core::{input_code, input_name, packet, SwitchResult, INPUTS};
 use std::process::ExitCode;
 
-const HELP: &str = "monctl list | monctl [--display N] input [hdmi1|hdmi2|dp|usb-c]";
-
-fn packet(input: u8) -> [u8; 6] {
-    let mut data = [0x84, 3, 0x60, 0, input, 0];
-    data[5] = data[..5].iter().fold(0x6e ^ 0x51, |sum, byte| sum ^ byte);
-    data
+fn help() -> String {
+    let mut text = String::from(
+        "Usage:
+  monctl list
+  monctl [--display N] input
+  monctl [--display N] input <source> [--if-needed]
+  monctl --dry-run input <source>",
+    );
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        text.push_str("\n  monctl [--display N] hotkey <source> [shortcut]");
+        text.push_str("\n\nDefault shortcut: ");
+        text.push_str(monctl_hotkey::DEFAULT);
+    }
+    let sources = INPUTS.map(|(name, _, _)| name).join(", ");
+    text.push_str(&format!("\n\nSources: {sources}"));
+    text
 }
 
-fn decode(reply: [u8; 11]) -> Result<u8, String> {
-    if reply[..5] != [0x6e, 0x88, 2, 0, 0x60] || reply.iter().fold(0x50, |s, b| s ^ b) != 0 {
-        return Err(format!("Invalid DDC reply {reply:02x?}"));
+fn switch(id: Option<usize>, code: u8, check_first: bool) -> Result<(), String> {
+    match monctl_core::select(id)?.switch_input(code, check_first)? {
+        SwitchResult::AlreadyActive => println!("Already on {}", input_name(code)),
+        SwitchResult::Sent => println!("Sent input request {code:#04x}"),
     }
-    Ok(reply[9])
+    Ok(())
 }
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let mut args: Vec<_> = args.iter().map(String::as_str).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
-        println!("{HELP}");
+        println!("{}", help());
         return Ok(());
     }
-    let mut id = None;
-    if args.starts_with(&["--display"]) && args.len() >= 3 {
-        id = Some(args[1].parse::<usize>().map_err(|_| HELP)?);
-        args.drain(..2);
+    if let ["--dry-run", "input", name] = args.as_slice() {
+        let code = input_code(name)?;
+        println!(
+            "{} ({code:#04x}) packet {:02X?} (dry run)",
+            input_name(code),
+            packet(code)
+        );
+        return Ok(());
     }
-    let input = match args.as_slice() {
-        ["list"] if id.is_none() => return platform::execute(None, true, None),
-        ["input"] => None,
-        ["input", "hdmi1"] => Some(17),
-        ["input", "hdmi2"] => Some(18),
-        ["input", "dp"] => Some(15),
-        ["input", "usb-c"] => Some(27),
-        _ => return Err(HELP.into()),
+    let (id, args) = match args.as_slice() {
+        ["--display", number, rest @ ..] => {
+            let id = number
+                .parse::<std::num::NonZeroUsize>()
+                .map_err(|_| "Display number must be a positive integer")?;
+            (Some(id.get()), rest)
+        }
+        rest => (None, rest),
     };
-    platform::execute(id, false, input)
+    match args {
+        ["list"] if id.is_none() => {
+            for display in monctl_core::displays()? {
+                println!("{}  {}", display.id, display.name);
+            }
+            Ok(())
+        }
+        #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+        ["hotkey", name] | ["hotkey", name, _] => {
+            let code = input_code(name)?;
+            let combo = args.get(2).copied().unwrap_or(monctl_hotkey::DEFAULT);
+            monctl_hotkey::run(
+                combo,
+                || {
+                    println!(
+                        "Listening for {combo} to select {}. Ctrl+C stops listening.",
+                        input_name(code)
+                    )
+                },
+                || {
+                    if let Err(error) = switch(id, code, false) {
+                        eprintln!("{error}")
+                    }
+                },
+            )
+        }
+        ["input"] => {
+            let code = monctl_core::select(id)?.current_input()?;
+            println!("{} ({code:#04x})", input_name(code));
+            Ok(())
+        }
+        ["input", name, "--if-needed"] => switch(id, input_code(name)?, true),
+        ["input", name] => switch(id, input_code(name)?, false),
+        _ => Err(help()),
+    }
 }
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => { eprintln!("{message}"); ExitCode::FAILURE }
-    }
-}
-
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-mod platform {
-    pub fn execute(_: Option<usize>, _: bool, _: Option<u8>) -> Result<(), String> {
-        Err("Only Apple Silicon macOS is implemented so far".into())
-    }
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod platform {
-    use std::{ffi::{c_char, c_void}, ptr::null, thread::sleep, time::Duration};
-    type Handle = *const c_void;
-    #[link(name = "IOKit", kind = "framework")]
-    extern "C" {
-        fn IOServiceMatching(name: *const c_char) -> Handle;
-        fn IOServiceGetMatchingServices(port: u32, dict: Handle, iter: *mut u32) -> i32;
-        fn IOIteratorNext(iter: u32) -> u32;
-        fn IOObjectRelease(object: u32) -> i32;
-        fn IORegistryEntryCreateCFProperty(s: u32, key: Handle, alloc: Handle, opts: u32) -> Handle;
-        fn IOAVServiceCreateWithService(alloc: Handle, s: u32) -> Handle;
-        fn IOAVServiceReadI2C(a: Handle, addr: u32, off: u32, buf: *mut u8, n: u32) -> i32;
-        fn IOAVServiceWriteI2C(a: Handle, addr: u32, off: u32, buf: *mut u8, n: u32) -> i32;
-    }
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFStringCreateWithCString(a: Handle, value: *const c_char, enc: u32) -> Handle;
-        fn CFEqual(a: Handle, b: Handle) -> u8;
-        fn CFRelease(a: Handle);
-    }
-    struct Owned(Handle);
-    impl Drop for Owned {
-        fn drop(&mut self) { if !self.0.is_null() { unsafe { CFRelease(self.0) } } }
-    }
-    fn check(rc: i32) -> Result<(), String> {
-        if rc == 0 { Ok(()) } else { Err(format!("IOKit error {rc:#x}")) }
-    }
-    fn discover() -> Result<Vec<(Owned, bool)>, String> {
-        let mut devices = Vec::new();
-        // Matching consumes the dictionary. Release each registry object after opening it.
-        unsafe {
-            let key = Owned(CFStringCreateWithCString(null(), c"Location".as_ptr(), 0x08000100));
-            let external = Owned(CFStringCreateWithCString(null(), c"External".as_ptr(), 0x08000100));
-            let dict = IOServiceMatching(c"DCPAVServiceProxy".as_ptr());
-            if dict.is_null() || key.0.is_null() || external.0.is_null() { return Err("IOKit setup failed".into()); }
-            let mut iter = 0;
-            check(IOServiceGetMatchingServices(0, dict, &mut iter))?;
-            loop {
-                let s = IOIteratorNext(iter);
-                if s == 0 { break; }
-                let loc = Owned(IORegistryEntryCreateCFProperty(s, key.0, null(), 0));
-                if !loc.0.is_null() && CFEqual(loc.0, external.0) != 0 {
-                    let a = Owned(IOAVServiceCreateWithService(null(), s));
-                    let mut edid = [0u8; 128];
-                    if !a.0.is_null() && IOAVServiceReadI2C(a.0, 0x50, 0, edid.as_mut_ptr(), 128) == 0 {
-                        devices.push((a, edid[8..12] == [0x10, 0xac, 0x85, 0xa1]));
-                    }
-                }
-                IOObjectRelease(s);
-            }
-            IOObjectRelease(iter);
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
         }
-        Ok(devices)
-    }
-    pub fn execute(id: Option<usize>, list: bool, input: Option<u8>) -> Result<(), String> {
-        let devices = discover()?;
-        if devices.is_empty() { return Err("No readable external display".into()); }
-        let mut selected = Vec::new();
-        for (index, (device, dell)) in devices.iter().enumerate() {
-            let n = index + 1;
-            if list { println!("{n}  {}", if *dell { "Dell U3421WE" } else { "External display" }); }
-            if id.map_or(*dell, |i| i == n) { selected.push(device); }
-        }
-        if list { return Ok(()); }
-        if selected.len() != 1 { return Err("Run monctl list and select one display with --display N".into()); }
-        let a = selected[0].0;
-        let wait = |ms| sleep(Duration::from_millis(ms));
-        let write = |buf: &mut [u8]| unsafe {
-            check(IOAVServiceWriteI2C(a, 0x37, 0x51, buf.as_mut_ptr(), buf.len() as u32))
-        };
-        wait(50);
-        if let Some(value) = input {
-            let mut data = super::packet(value);
-            let first = write(&mut data);
-            wait(65);
-            first.or(write(&mut data))?;
-            println!("Sent input request {value:#04x}");
-        } else {
-            write(&mut [0x82, 1, 0x60, 0xdc])?;
-            wait(50);
-            let mut reply = [0; 11];
-            unsafe { check(IOAVServiceReadI2C(a, 0x37, 0x51, reply.as_mut_ptr(), 11))?; }
-            let code = super::decode(reply)?;
-            let name = match code { 15 => "DP", 17 => "HDMI 1", 18 => "HDMI 2", 27 => "USB-C", _ => "Unknown" };
-            println!("{name} ({code:#04x})");
-        }
-        Ok(())
     }
 }
 
 #[test]
-fn hdmi_one() { assert_eq!(packet(17), [0x84, 3, 0x60, 0, 17, 0xc9]); }
-
-#[test]
-fn dell_reply() {
-    let mut r = [0x6e, 0x88, 2, 0, 0x60, 0, 0, 0, 27, 27, 0];
-    r[10] = r.iter().fold(0x50, |s, b| s ^ b);
-    assert_eq!(decode(r), Ok(27));
-    r[9] ^= 1;
-    assert!(decode(r).is_err());
+fn usage_matches_commands() {
+    let usage = help();
+    assert!(usage.contains("--dry-run input <source>"));
+    for (source, _, _) in INPUTS {
+        assert!(usage.contains(source));
+    }
+    #[cfg(any(windows, all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        assert!(usage.contains("hotkey <source>"));
+        assert!(usage.contains(monctl_hotkey::DEFAULT));
+    }
 }
