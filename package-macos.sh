@@ -11,6 +11,8 @@ dir="${CARGO_TARGET_DIR:-target}/release"
 app="$dir/$name.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 755 "$dir/$name" "$app/Contents/MacOS/$name"
+mkdir -p "$app/Contents/Resources"
+cp LICENSE THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

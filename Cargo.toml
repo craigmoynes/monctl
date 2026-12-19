@@ -3,6 +3,7 @@ name = "monctl"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license.workspace = true
 
 [profile.release]
 strip = "symbols"
@@ -12,6 +13,9 @@ lto = "thin"
 members = ["core", "gui", "hotkey"]
 default-members = [".", "core", "hotkey"]
 resolver = "2"
+
+[workspace.package]
+license = "MIT"
 
 [workspace.dependencies]
 monctl-core = { path = "core" }

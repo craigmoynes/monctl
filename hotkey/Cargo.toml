@@ -3,6 +3,7 @@ name = "monctl-hotkey"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

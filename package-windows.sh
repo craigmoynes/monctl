@@ -35,7 +35,8 @@ trap 'rm -rf -- "$work"' EXIT
 openssl x509 -in "$cert" -outform DER -out "$work/monctl.cer"
 pin=$(shasum -a 256 "$work/monctl.cer" | cut -d' ' -f1)
 sed "s/__CERT_SHA256__/$pin/" scripts/update-monctl.ps1 > "$work/update-monctl.ps1"
-cp WINDOWS.txt "$work/"
+# Keep notices inside the signed guide so existing updaters verify them.
+{ cat WINDOWS.txt; printf '\n'; cat LICENSE; printf '\n'; cat THIRD-PARTY-NOTICES.txt; } > "$work/WINDOWS.txt"
 (
     cd "$work"
     for exe in monctl.exe monctl-gui.exe; do

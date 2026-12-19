@@ -103,3 +103,20 @@ on the monitor. Run `monctl --help` for the commands on your platform.
 | [monctl-gui](gui/) | FastFrame menu bar and system tray |
 | [monctl-core](core/) | Display selection and monitor control via macOS IOKit or Windows DXVA2 |
 | [monctl-hotkey](hotkey/) | Shortcut parsing and platform listeners |
+
+## Acknowledgments
+
+These projects informed monctl’s design and hardware investigation.
+
+- [m1ddc](https://github.com/waydabber/m1ddc) — DDC/CI commands and Dell input controls on Apple Silicon.
+- [MonitorInputSwitcher](https://github.com/a-elkaim/MonitorInputSwitcher) and its [macOS port](https://github.com/daniel-keen/MonitorInputSwitcherMacOS) — switching inputs from a tray menu, global shortcut, or CLI.
+- [ddcctl_win](https://github.com/pokoblin/ddcctl_win) — monitor control from Rust on Windows.
+
+Both desktop apps use [FastFrame](https://github.com/crmne/fastframe)’s
+`fastframe-tray`, which uses [tray-icon](https://github.com/tauri-apps/tray-icon)
+on macOS and Windows.
+
+## License
+
+monctl is available under the [MIT License](LICENSE).
+See [third-party notices](THIRD-PARTY-NOTICES.txt) for dependency licenses.
