@@ -67,3 +67,34 @@ physical A–Z key (US layout) with ctrl, option or cmd, plus optional shift.
 Once the keyboard moves to the other computer, the Mac cannot receive
 that keyboard's shortcut. Return to USB-C using the monitor controls
 or a switch command on the other computer.
+
+## Menu bar app
+
+On Apple Silicon with Rust and Xcode Command Line Tools installed, run
+`./package-macos.sh` and open `target/release/monctl.app` in Finder.
+The bundle is signed locally for testing. Quit any existing hotkey listener
+first so the app can register Control–Option–B.
+
+Click **monctl** in the menu bar to check the current input, switch to
+HDMI 1 or USB-C, or quit. Reopen the menu to see the last command result.
+The app does not poll the monitor. The shortcut requests HDMI 1. If the
+shortcut is unavailable, the menu still works.
+
+For a custom shortcut, quit the app and run
+`./target/release/monctl menu ctrl+shift+j`. To select a particular
+display use `./target/release/monctl --display 1 menu`.
+
+The native AppKit menu in `src/menu.m` is linked into the Rust executable.
+It runs that same executable with CLI arguments for each display operation.
+
+The menu and its shortcut use `input <source> --if-needed`. They query
+the monitor first and skip the write if the source is already active or
+the read fails. For a DDC null reply, the reader tries again after 200 ms
+and then 500 ms. Each retry sends two Get VCP requests 65 ms apart
+before reading once, 50 ms after the second request. This recovered
+USB-C reads on the U3421WE when isolated queries repeatedly returned
+null. These requests do not change inputs.
+
+If the input remains unknown, check again once the
+display settles. Plain CLI writes and the standalone hotkey command
+still send the request directly.

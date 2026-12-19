@@ -34,7 +34,7 @@ extern "C" {
     fn UnregisterEventHotKey(registration: Handle) -> i32;
 }
 
-fn parse(combo: &str) -> Result<(u32, u32), String> {
+pub(crate) fn parse(combo: &str) -> Result<(u32, u32), String> {
     let lower = combo.to_ascii_lowercase();
     let mut parts = lower.split('+');
     let key = parts.next_back().unwrap_or("");

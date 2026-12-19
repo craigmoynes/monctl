@@ -3,7 +3,7 @@ use std::process::ExitCode;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod hotkey;
 
-const HELP: &str = "monctl list | monctl [--display N] input [hdmi1|hdmi2|dp|usb-c]\nmonctl --dry-run input <hdmi1|hdmi2|dp|usb-c>\nmonctl [--display N] hotkey <input> [ctrl+option+b]";
+const HELP: &str = "monctl list | monctl [--display N] input [hdmi1|hdmi2|dp|usb-c] [--if-needed]\nmonctl --dry-run input <hdmi1|hdmi2|dp|usb-c>\nmonctl [--display N] hotkey <input> [ctrl+option+b]\nmonctl [--display N] menu [ctrl+option+b]";
 
 fn packet(input: u8) -> [u8; 6] {
     let mut data = [0x84, 3, 0x60, 0, input, 0];
@@ -11,9 +11,28 @@ fn packet(input: u8) -> [u8; 6] {
     data
 }
 
+const NULL_REPLY: [u8; 3] = [0x6e, 0x80, 0xbe];
+
+fn read_input(
+    mut query: impl FnMut(u8) -> Result<[u8; 11], String>,
+    wait: impl Fn(u64),
+) -> Result<u8, String> {
+    let mut reply = query(1)?;
+    for delay in [200, 500] {
+        if reply[..3] != NULL_REPLY {
+            break;
+        }
+        wait(delay);
+        // The U3421WE can return null for isolated requests yet answer
+        // two consecutive Get VCP requests with no intervening read.
+        reply = query(2)?;
+    }
+    decode(reply)
+}
+
 fn decode(reply: [u8; 11]) -> Result<u8, String> {
     // A DDC null message ends after its checksum. Ignore trailing buffer bytes.
-    if reply[..3] == [0x6e, 0x80, 0xbe] {
+    if reply[..3] == NULL_REPLY {
         return Err("Display returned a DDC null response. Current input is unknown.".into());
     }
     if reply[..5] != [0x6e, 0x88, 2, 0, 0x60] || reply.iter().fold(0x50, |s, b| s ^ b) != 0 {
@@ -42,6 +61,11 @@ fn input_name(code: u8) -> &'static str {
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut args: Vec<_> = args.iter().map(String::as_str).collect();
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if args.is_empty() && std::env::current_exe()
+        .is_ok_and(|path| path.ends_with("Contents/MacOS/monctl")) {
+        args.push("menu");
+    }
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!("{HELP}");
         return Ok(());
@@ -59,11 +83,29 @@ fn run() -> Result<(), String> {
     let input = match args.as_slice() {
         ["list"] if id.is_none() => return platform::execute(None, true, None),
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        ["menu"] | ["menu", _] => {
+            use std::ffi::CString;
+            extern "C" {
+                fn run_menu(display: usize, key: u32, modifiers: u32, label: *const std::ffi::c_char);
+            }
+            let combo = args.get(1).copied().unwrap_or("ctrl+option+b");
+            let (key, modifiers) = hotkey::parse(combo)?;
+            let label = CString::new(combo).map_err(|_| HELP)?;
+            if id == Some(0) { return Err(HELP.into()); }
+            // The menu copies the label before entering the AppKit event loop.
+            unsafe { run_menu(id.unwrap_or(0), key, modifiers, label.as_ptr()); }
+            return Ok(());
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         ["hotkey", name] | ["hotkey", name, _] => {
             let combo = args.get(2).copied().unwrap_or("ctrl+option+b");
             return hotkey::listen(id, input_code(name)?, combo);
         }
         ["input"] => None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        ["input", name, "--if-needed"] => {
+            return platform::execute_checked(id, false, Some(input_code(name)?), true);
+        }
         ["input", name] => Some(input_code(name)?),
         _ => return Err(HELP.into()),
     };
@@ -140,6 +182,10 @@ mod platform {
         Ok(devices)
     }
     pub fn execute(id: Option<usize>, list: bool, input: Option<u8>) -> Result<(), String> {
+        execute_checked(id, list, input, false)
+    }
+
+    pub fn execute_checked(id: Option<usize>, list: bool, input: Option<u8>, check_first: bool) -> Result<(), String> {
         let devices = discover()?;
         if devices.is_empty() { return Err("No readable external display".into()); }
         let mut selected = Vec::new();
@@ -156,18 +202,31 @@ mod platform {
             check(IOAVServiceWriteI2C(a, 0x37, 0x51, buf.as_mut_ptr(), buf.len() as u32))
         };
         wait(50);
+        let current = || super::read_input(|requests| {
+            for i in 0..requests {
+                if i > 0 { wait(65); }
+                write(&mut [0x82, 1, 0x60, 0xdc])?;
+            }
+            wait(50);
+            let mut reply = [0; 11];
+            unsafe { check(IOAVServiceReadI2C(a, 0x37, 0x51, reply.as_mut_ptr(), 11))?; }
+            Ok(reply)
+        }, wait);
         if let Some(value) = input {
+            if check_first {
+                if current()? == value {
+                    println!("Already on {}", super::input_name(value));
+                    return Ok(());
+                }
+                wait(50);
+            }
             let mut data = super::packet(value);
             let first = write(&mut data);
             wait(65);
             first.or(write(&mut data))?;
             println!("Sent input request {value:#04x}");
         } else {
-            write(&mut [0x82, 1, 0x60, 0xdc])?;
-            wait(50);
-            let mut reply = [0; 11];
-            unsafe { check(IOAVServiceReadI2C(a, 0x37, 0x51, reply.as_mut_ptr(), 11))?; }
-            let code = super::decode(reply)?;
+            let code = current()?;
             let name = super::input_name(code);
             println!("{name} ({code:#04x})");
         }
@@ -208,4 +267,25 @@ fn dell_reply() {
 fn null_reply_with_trailing_bytes() {
     let reply = [0x6e, 0x80, 0xbe, 0x1e, 0x59, 0x20, 1, 10, 32, 32, 32];
     assert!(decode(reply).unwrap_err().contains("null response"));
+}
+
+#[test]
+fn retries_only_null_replies() {
+    let mut null = [0; 11];
+    null[..3].copy_from_slice(&NULL_REPLY);
+    let mut usb = [0x6e, 0x88, 2, 0, 0x60, 0, 0, 0, 27, 27, 0];
+    usb[10] = usb.iter().fold(0x50, |s, b| s ^ b);
+    let mut replies = [null, usb].into_iter();
+    let mut attempts = Vec::new();
+    let result = read_input(|requests| {
+        attempts.push(requests);
+        Ok(replies.next().unwrap())
+    }, |ms| assert_eq!(ms, 200));
+    assert_eq!(result, Ok(27));
+    assert_eq!(attempts, [1, 2]);
+    assert_eq!(read_input(|n| { assert_eq!(n, 1); Ok(usb) }, |_| panic!()), Ok(27));
+    let mut count = 0;
+    assert!(read_input(|_| { count += 1; Ok(null) }, |_| {}).is_err());
+    assert_eq!(count, 3);
+    assert!(read_input(|_| Ok([0; 11]), |_| panic!("unexpected retry")).is_err());
 }
