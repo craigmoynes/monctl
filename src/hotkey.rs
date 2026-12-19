@@ -110,7 +110,7 @@ pub fn listen(display: Option<usize>, input: u8, combo: &str) -> Result<(), Stri
         unsafe {
             ReleaseEvent(event);
         }
-        if let Err(error) = super::platform::execute(display, false, Some(input)) {
+        if let Err(error) = super::switch(display, input, false) {
             eprintln!("{error}");
         }
     }

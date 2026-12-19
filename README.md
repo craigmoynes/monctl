@@ -98,3 +98,15 @@ null. These requests do not change inputs.
 If the input remains unknown, check again once the
 display settles. Plain CLI writes and the standalone hotkey command
 still send the request directly.
+
+## Rust workspace
+
+- `monctl-core` in `core/` owns display selection, DDC/CI packets, retries
+  and input switching. The Apple Silicon IOKit backend lives in
+  `core/src/macos.rs`. Run `cargo test -p monctl-core` to test it without
+  building the menu.
+- `monctl` owns CLI parsing, output, shortcuts and the current AppKit menu.
+  Future GUI clients can depend on `monctl-core` directly. Discover and
+  use displays on a worker thread because monitor calls are synchronous.
+
+Run `cargo test --workspace` to test both packages.

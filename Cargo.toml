@@ -7,3 +7,11 @@ publish = false
 [profile.release]
 strip = "symbols"
 lto = "thin"
+
+[workspace]
+members = ["core"]
+default-members = [".", "core"]
+resolver = "2"
+
+[dependencies]
+monctl-core = { path = "core" }

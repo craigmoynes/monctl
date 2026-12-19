@@ -7,7 +7,15 @@ fn main() {
     }
     let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("menu.o");
     let status = Command::new("clang")
-        .args(["-arch", "arm64", "-fobjc-arc", "-Wall", "-c", "src/menu.m", "-o"])
+        .args([
+            "-arch",
+            "arm64",
+            "-fobjc-arc",
+            "-Wall",
+            "-c",
+            "src/menu.m",
+            "-o",
+        ])
         .arg(&object)
         .status()
         .expect("Install Xcode Command Line Tools to build the menu");
