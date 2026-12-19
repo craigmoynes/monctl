@@ -9,6 +9,10 @@ fn packet(input: u8) -> [u8; 6] {
 }
 
 fn decode(reply: [u8; 11]) -> Result<u8, String> {
+    // A DDC null message ends after its checksum. Ignore trailing buffer bytes.
+    if reply[..3] == [0x6e, 0x80, 0xbe] {
+        return Err("Display returned a DDC null response. Current input is unknown.".into());
+    }
     if reply[..5] != [0x6e, 0x88, 2, 0, 0x60] || reply.iter().fold(0x50, |s, b| s ^ b) != 0 {
         return Err(format!("Invalid DDC reply {reply:02x?}"));
     }
@@ -154,4 +158,10 @@ fn dell_reply() {
     assert_eq!(decode(r), Ok(27));
     r[9] ^= 1;
     assert!(decode(r).is_err());
+}
+
+#[test]
+fn null_reply_with_trailing_bytes() {
+    let reply = [0x6e, 0x80, 0xbe, 0x1e, 0x59, 0x20, 1, 10, 32, 32, 32];
+    assert!(decode(reply).unwrap_err().contains("null response"));
 }
