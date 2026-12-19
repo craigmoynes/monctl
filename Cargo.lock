@@ -436,11 +436,15 @@ name = "monctl"
 version = "0.1.0"
 dependencies = [
  "monctl-core",
+ "monctl-hotkey",
 ]
 
 [[package]]
 name = "monctl-core"
 version = "0.1.0"
+dependencies = [
+ "windows-sys",
+]
 
 [[package]]
 name = "monctl-gui"
@@ -449,8 +453,16 @@ dependencies = [
  "dispatch2",
  "fastframe-tray",
  "monctl-core",
+ "monctl-hotkey",
  "objc2",
  "objc2-app-kit",
+]
+
+[[package]]
+name = "monctl-hotkey"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
 ]
 
 [[package]]

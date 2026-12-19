@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-case "${1:-}" in
-    "") name=monctl; manifest=Cargo.toml ;;
-    --fastframe) name=monctl-gui; manifest=gui/Cargo.toml ;;
-    *) echo "Usage: $0 [--fastframe]" >&2; exit 2 ;;
-esac
-cargo build --release -p "$name"
+if [ "$#" -ne 0 ]; then
+    echo "Usage: $0" >&2
+    exit 2
+fi
+name=monctl-gui
+cargo build --locked --release -p "$name"
 dir="${CARGO_TARGET_DIR:-target}/release"
 app="$dir/$name.app"
 mkdir -p "$app/Contents/MacOS"
@@ -18,7 +18,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>com.craigmoynes.$name</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$(awk -F'"' '/^version =/ {print $2; exit}' "$manifest")</string>
+<key>CFBundleShortVersionString</key><string>$(awk -F'"' '/^version =/ {print $2; exit}' gui/Cargo.toml)</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST

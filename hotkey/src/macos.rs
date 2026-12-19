@@ -34,11 +34,40 @@ extern "C" {
     fn UnregisterEventHotKey(registration: Handle) -> i32;
 }
 
-#[path = "shortcut.rs"]
-mod shortcut;
-pub(crate) use shortcut::parse;
+pub const DEFAULT: &str = "ctrl+option+b";
+pub fn parse(combo: &str) -> Result<(u32, u32), String> {
+    let lower = combo.to_ascii_lowercase();
+    let mut parts = lower.split('+');
+    let key = parts.next_back().unwrap_or("");
+    // ANSI physical key positions from Carbon Events.h, indexed by letter.
+    let codes = [
+        0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16,
+        6,
+    ];
+    if key.len() != 1 || !key.as_bytes()[0].is_ascii_lowercase() {
+        return Err("End the shortcut with a letter, e.g. ctrl+option+b".into());
+    }
+    let mut modifiers = 0;
+    for part in parts {
+        let bit = match part {
+            "cmd" => 1 << 8,
+            "shift" => 1 << 9,
+            "option" => 1 << 11,
+            "ctrl" => 1 << 12,
+            _ => return Err(format!("Unknown modifier '{part}'")),
+        };
+        if modifiers & bit != 0 {
+            return Err(format!("Repeated modifier '{part}'"));
+        }
+        modifiers |= bit;
+    }
+    if modifiers & !(1 << 9) == 0 {
+        return Err("Include ctrl, option or cmd".into());
+    }
+    Ok((codes[(key.as_bytes()[0] - b'a') as usize], modifiers))
+}
 
-pub fn listen(display: Option<usize>, input: u8, combo: &str) -> Result<(), String> {
+pub fn run(combo: &str, ready: impl FnOnce(), mut pressed: impl FnMut()) -> Result<(), String> {
     let (key, modifiers) = parse(combo)?;
     let id = HotKeyId {
         signature: u32::from_be_bytes(*b"mnct"),
@@ -66,10 +95,7 @@ pub fn listen(display: Option<usize>, input: u8, combo: &str) -> Result<(), Stri
             "Cannot register {combo} (Carbon {status}). Check for another app using it."
         ));
     }
-    println!(
-        "Listening for {combo} to select {}. Ctrl+C stops listening.",
-        super::input_name(input)
-    );
+    ready();
     loop {
         let mut event = std::ptr::null_mut();
         let status = unsafe { ReceiveNextEvent(1, &released, -1.0, 1, &mut event) };
@@ -82,9 +108,7 @@ pub fn listen(display: Option<usize>, input: u8, combo: &str) -> Result<(), Stri
         unsafe {
             ReleaseEvent(event);
         }
-        if let Err(error) = super::switch(display, input, false) {
-            eprintln!("{error}");
-        }
+        pressed();
     }
 }
 

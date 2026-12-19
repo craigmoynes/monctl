@@ -1,0 +1,36 @@
+monctl for Windows x64
+
+Switch from HDMI 1 (Windows) to USB-C (Mac)
+
+1. Extract the ZIP on the Windows PC. Quit Dell Display Manager for the
+   first test. Keep it installed until you have verified switching.
+2. Run monctl-gui.exe once. Find the blue monitor in the notification
+   area or under the hidden icons arrow. Right-click it to open the menu.
+3. Automatic selects a single monitor, including Generic PnP Monitor.
+   With multiple monitors it selects a unique U3421WE. If there is no
+   unique match, select the numbered display from the menu.
+   That selection lasts until you quit. Recheck it after changing cables.
+4. Press Ctrl+Alt+B or choose Switch to Mac (USB-C). The Dell's KVM
+   should follow the video if USB-C is paired in the monitor settings.
+   Use Control+Option+B on the Mac to return to HDMI 1.
+
+The tray shows the result of the last action. A sent request does not
+confirm a physical switch. Check current input is optional. The shortcut
+sends the switch request even if reading the input fails.
+
+Troubleshooting in PowerShell from the extracted folder
+
+  .\monctl.exe list
+  .\monctl.exe --display 1 input
+  .\monctl.exe --display 1 input usb-c
+
+Replace 1 with the number from list. The last command switches inputs.
+If switching fails, check that DDC/CI is enabled in the monitor menu.
+Keep the exact CLI error for diagnosis. Use the monitor controls to
+return to USB-C if necessary.
+
+For a different shortcut, quit the tray and leave this running instead:
+
+  .\monctl.exe --display 1 hotkey usb-c ctrl+shift+j
+
+Press Ctrl+C to stop. The two executables can each run independently.

@@ -13,24 +13,7 @@ struct State {
 }
 thread_local! { static STATE:RefCell<Option<State>>=const {RefCell::new(None)}; }
 
-fn icon(size: usize) -> Vec<u8> {
-    let mut pixels = vec![0; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let (u, v) = (x * 36 / size, y * 36 / size);
-            let frame = (2..34).contains(&u)
-                && (5..27).contains(&v)
-                && !((5..31).contains(&u) && (8..24).contains(&v));
-            let stand = ((16..20).contains(&u) && (27..30).contains(&v))
-                || ((10..26).contains(&u) && (30..33).contains(&v));
-            if frame || stand {
-                pixels[(y * size + x) * 4 + 3] = 255;
-            }
-        }
-    }
-    pixels
-}
-
+use super::icon;
 fn label(source: &str, active: Option<u8>) -> String {
     let code = input_code(source).unwrap();
     let mark = if active == Some(code) { "✓ " } else { "" };
@@ -171,11 +154,11 @@ pub fn run() -> Result<(), String> {
         }
     }
     let combo = match args {
-        [] => "ctrl+option+b",
+        [] => monctl_hotkey::DEFAULT,
         [s] => s.as_str(),
         _ => return Err("Usage: monctl-gui [--display N] [ctrl+option+b]".into()),
     };
-    let (key, mods) = super::shortcut::parse(combo)?;
+    let (key, mods) = monctl_hotkey::parse(combo)?;
     let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let hint = if register(key, mods) {

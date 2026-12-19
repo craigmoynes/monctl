@@ -1,41 +1,15 @@
 //! Synchronous display control. Run hardware calls off the UI thread.
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+mod ddc;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 pub fn packet(input: u8) -> [u8; 6] {
     let mut data = [0x84, 3, 0x60, 0, input, 0];
     data[5] = data[..5].iter().fold(0x6e ^ 0x51, |sum, byte| sum ^ byte);
     data
-}
-
-const NULL_REPLY: [u8; 3] = [0x6e, 0x80, 0xbe];
-
-fn read_input(
-    mut query: impl FnMut(u8) -> Result<[u8; 11], String>,
-    wait: impl Fn(u64),
-) -> Result<u8, String> {
-    let mut reply = query(1)?;
-    for delay in [200, 500] {
-        if reply[..3] != NULL_REPLY {
-            break;
-        }
-        wait(delay);
-        // The U3421WE can return null for isolated requests yet answer
-        // two consecutive Get VCP requests with no intervening read.
-        reply = query(2)?;
-    }
-    decode(reply)
-}
-
-fn decode(reply: [u8; 11]) -> Result<u8, String> {
-    // A DDC null message ends after its checksum. Ignore trailing buffer bytes.
-    if reply[..3] == NULL_REPLY {
-        return Err("Display returned a DDC null response. Current input is unknown.".into());
-    }
-    if reply[..5] != [0x6e, 0x88, 2, 0, 0x60] || reply.iter().fold(0x50, |s, b| s ^ b) != 0 {
-        return Err(format!("Invalid DDC reply {reply:02x?}"));
-    }
-    Ok(reply[9])
 }
 
 pub const INPUTS: [(&str, u8, &str); 4] = [
@@ -60,11 +34,6 @@ pub fn input_name(code: u8) -> &'static str {
         .map_or("Unknown", |entry| entry.2)
 }
 
-trait Transport {
-    fn write(&self, data: &mut [u8]) -> Result<(), String>;
-    fn read(&self) -> Result<[u8; 11], String>;
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum SwitchResult {
     AlreadyActive,
@@ -73,9 +42,9 @@ pub enum SwitchResult {
 
 pub struct Display {
     pub id: usize,
-    pub name: &'static str,
+    pub name: String,
     default: bool,
-    device: Box<dyn Transport>,
+    device: Box<dyn Backend>,
 }
 
 pub fn displays() -> Result<Vec<Display>, String> {
@@ -94,60 +63,54 @@ pub fn displays() -> Result<Vec<Display>, String> {
                     "Dell U3421WE"
                 } else {
                     "External display"
-                },
+                }
+                .into(),
                 default: dell,
                 device: Box::new(device),
             })
             .collect())
     }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    Err("Only Apple Silicon macOS is implemented so far".into())
+    #[cfg(windows)]
+    return windows::discover();
+    #[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+    Err("Requires Windows or Apple Silicon macOS".into())
 }
 
-/// With no explicit ID, require exactly one matching Dell.
+/// Windows often reports the Dell as Generic PnP Monitor. Accept a sole
+/// panel there, otherwise require a unique Dell match or an explicit ID.
 pub fn select(id: Option<usize>) -> Result<Display, String> {
-    let mut matches = displays()?
+    choose_display(displays()?, id, cfg!(windows))
+}
+
+fn choose_display(
+    devices: Vec<Display>,
+    id: Option<usize>,
+    allow_sole: bool,
+) -> Result<Display, String> {
+    let sole = allow_sole && devices.len() == 1;
+    let mut matches = devices
         .into_iter()
-        .filter(|d| id.map_or(d.default, |n| n == d.id));
+        .filter(|d| id.map_or(sole || d.default, |n| n == d.id));
     match (matches.next(), matches.next()) {
         (Some(d), None) => Ok(d),
         _ => Err("Select one display by number".into()),
     }
 }
 
-fn wait(ms: u64) {
-    std::thread::sleep(std::time::Duration::from_millis(ms));
+trait Backend {
+    fn current_input(&self) -> Result<u8, String>;
+    fn send(&self, value: u8) -> Result<(), String>;
 }
 
 impl Display {
     pub fn current_input(&self) -> Result<u8, String> {
-        wait(50);
-        read_input(
-            |requests| {
-                for i in 0..requests {
-                    if i > 0 {
-                        wait(65);
-                    }
-                    self.device.write(&mut [0x82, 1, 0x60, 0xdc])?;
-                }
-                wait(50);
-                self.device.read()
-            },
-            wait,
-        )
+        self.device.current_input()
     }
-
     pub fn switch_input(&self, value: u8, check_first: bool) -> Result<SwitchResult, String> {
         if check_first && self.current_input()? == value {
             return Ok(SwitchResult::AlreadyActive);
         }
-        wait(50);
-        let mut data = packet(value);
-        let first = self.device.write(&mut data);
-        wait(65);
-        // Always send both writes, even when the first succeeds.
-        let second = self.device.write(&mut data);
-        first.or(second)?;
+        self.device.send(value)?;
         Ok(SwitchResult::Sent)
     }
 }
@@ -174,107 +137,86 @@ mod tests {
         assert!(input_code("hdmi3").is_err());
         assert_eq!(input_name(0xff), "Unknown");
     }
+}
 
-    #[test]
-    fn dell_reply() {
-        let mut r = [0x6e, 0x88, 2, 0, 0x60, 0, 0, 0, 27, 27, 0];
-        r[10] = r.iter().fold(0x50, |s, b| s ^ b);
-        assert_eq!(decode(r), Ok(27));
-        r[9] ^= 1;
-        assert!(decode(r).is_err());
+#[cfg(test)]
+mod direct_switch {
+    use super::*;
+    struct WriteOnly;
+    impl Backend for WriteOnly {
+        fn current_input(&self) -> Result<u8, String> {
+            Err("read failed".into())
+        }
+        fn send(&self, value: u8) -> Result<(), String> {
+            assert_eq!(value, 0x1b);
+            Ok(())
+        }
     }
 
     #[test]
-    fn null_reply_with_trailing_bytes() {
-        let reply = [0x6e, 0x80, 0xbe, 0x1e, 0x59, 0x20, 1, 10, 32, 32, 32];
-        assert!(decode(reply).unwrap_err().contains("null response"));
-    }
-
-    #[test]
-    fn retries_only_null_replies() {
-        let mut null = [0; 11];
-        null[..3].copy_from_slice(&NULL_REPLY);
-        let mut usb = [0x6e, 0x88, 2, 0, 0x60, 0, 0, 0, 27, 27, 0];
-        usb[10] = usb.iter().fold(0x50, |s, b| s ^ b);
-        let mut replies = [null, usb].into_iter();
-        let mut attempts = Vec::new();
-        let result = read_input(
-            |requests| {
-                attempts.push(requests);
-                Ok(replies.next().unwrap())
-            },
-            |ms| assert_eq!(ms, 200),
-        );
-        assert_eq!(result, Ok(27));
-        assert_eq!(attempts, [1, 2]);
-        assert_eq!(
-            read_input(
-                |n| {
-                    assert_eq!(n, 1);
-                    Ok(usb)
-                },
-                |_| panic!()
-            ),
-            Ok(27)
-        );
-        let mut count = 0;
-        assert!(read_input(
-            |_| {
-                count += 1;
-                Ok(null)
-            },
-            |_| {}
-        )
-        .is_err());
-        assert_eq!(count, 3);
-        assert!(read_input(|_| Ok([0; 11]), |_| panic!("unexpected retry")).is_err());
+    fn direct_usb_c_does_not_require_readback() {
+        let display = Display {
+            id: 1,
+            name: "Dell".into(),
+            default: true,
+            device: Box::new(WriteOnly),
+        };
+        let usb = input_code("usb-c").unwrap();
+        assert_eq!(display.switch_input(usb, false), Ok(SwitchResult::Sent));
+        assert!(display.switch_input(usb, true).is_err());
     }
 }
 
 #[cfg(test)]
-mod switching {
+mod selection {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
-
-    #[derive(Default)]
-    struct Fake(Rc<RefCell<Vec<Vec<u8>>>>);
-
-    impl Transport for Fake {
-        fn write(&self, data: &mut [u8]) -> Result<(), String> {
-            self.0.borrow_mut().push(data.to_vec());
-            Ok(())
+    fn panel(id: usize, default: bool) -> Display {
+        struct Unused;
+        impl Backend for Unused {
+            fn current_input(&self) -> Result<u8, String> {
+                panic!("selection must not query")
+            }
+            fn send(&self, _: u8) -> Result<(), String> {
+                panic!("selection must not switch")
+            }
         }
-        fn read(&self) -> Result<[u8; 11], String> {
-            Ok([0x6e, 0x88, 2, 0, 0x60, 0, 0, 0x0e, 0x1b, 0x1b, 0xda])
-        }
-    }
-
-    fn display(fake: &Fake) -> Display {
         Display {
-            id: 1,
-            name: "Test",
-            default: true,
-            device: Box::new(Fake(fake.0.clone())),
+            id,
+            default,
+            name: if default {
+                "Dell U3421WE"
+            } else {
+                "Generic PnP Monitor"
+            }
+            .into(),
+            device: Box::new(Unused),
         }
     }
-
     #[test]
-    fn already_active_only_queries() {
-        let fake = Fake::default();
+    fn sole_windows_panel_respects_explicit_id() {
         assert_eq!(
-            display(&fake).switch_input(27, true),
-            Ok(SwitchResult::AlreadyActive)
+            choose_display(vec![panel(1, false)], None, true)
+                .unwrap()
+                .id,
+            1
         );
-        assert_eq!(*fake.0.borrow(), [[0x82, 1, 0x60, 0xdc]]);
+        assert!(choose_display(vec![panel(1, false)], Some(2), true).is_err());
+        assert!(choose_display(vec![panel(1, false)], None, false).is_err());
     }
-
     #[test]
-    fn success_still_sends_second_write() {
-        let fake = Fake::default();
+    fn multiple_panels_require_unique_match() {
+        let panels = |a, b| vec![panel(1, a), panel(2, b)];
+        assert!(choose_display(panels(false, false), None, true).is_err());
+        assert!(choose_display(panels(true, true), None, true).is_err());
         assert_eq!(
-            display(&fake).switch_input(17, false),
-            Ok(SwitchResult::Sent)
+            choose_display(panels(false, true), None, true).unwrap().id,
+            2
         );
-        assert_eq!(*fake.0.borrow(), [packet(17); 2]);
+        assert_eq!(
+            choose_display(panels(false, true), Some(1), true)
+                .unwrap()
+                .id,
+            1
+        );
     }
 }

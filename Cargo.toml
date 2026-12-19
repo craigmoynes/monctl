@@ -9,9 +9,15 @@ strip = "symbols"
 lto = "thin"
 
 [workspace]
-members = ["core", "gui"]
-default-members = [".", "core"]
+members = ["core", "gui", "hotkey"]
+default-members = [".", "core", "hotkey"]
 resolver = "2"
 
-[dependencies]
+[workspace.dependencies]
 monctl-core = { path = "core" }
+monctl-hotkey = { path = "hotkey" }
+windows-sys = "0.61"
+
+[dependencies]
+monctl-core.workspace = true
+monctl-hotkey.workspace = true

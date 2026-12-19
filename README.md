@@ -1,132 +1,99 @@
 # monctl
 
-A Rust CLI for reading and switching external monitor inputs on Apple Silicon Macs.
+Switch a monitor between an Apple Silicon Mac and a Windows PC from the
+menu bar, system tray, or keyboard. Both desktop apps use FastFrame.
+The `monctl` command-line tool also works independently.
 
-## Build and inspect
+## Switch between computers
 
-```sh
-cargo build --release
-./target/release/monctl list
-./target/release/monctl input
-```
+The default shortcuts assume a Dell U3421WE with the Mac connected to
+USB-C and the PC connected to HDMI 1. Enable DDC/CI in the monitor settings
+and run `monctl-gui` on both computers.
 
-Run these commands in a local Terminal with access to display hardware.
-By default, input commands select a single Dell U3421WE. To select a display
-by its number from the current list, use `monctl --display 1 input`.
+| From | Press | Switch to |
+| --- | --- | --- |
+| macOS | Control + Option + B | Windows on HDMI 1 |
+| Windows | Ctrl + Alt + B | Mac on USB-C |
 
-## Switch inputs
+To use the menu, click the monitor icon in the macOS menu bar or right-click
+it in the Windows notification area. Choose an input or **Check current input**
+to see what the monitor reports.
 
-`./target/release/monctl input hdmi1` requests HDMI 1. Other accepted names
-are `hdmi2`, `dp` and `usb-c`. Switching can move the display and attached
-KVM devices away from the Mac. Success means at least one write succeeded.
-The CLI does not verify the resulting input.
+If you use the monitor’s built-in KVM, pair each video input with the
+corresponding USB upstream connection in the monitor settings. The keyboard
+and mouse can then follow the video. Use the shortcut on whichever computer
+currently has the keyboard.
 
-## Dell U3421WE hardware notes
+## Run the desktop app
 
-The Objective-C DellSwitch3 prototype successfully switched to HDMI 1
-with two identical writes 65 ms apart, after an initial 50 ms wait.
-The earlier single-write versions were unreliable. Preserve the second
-write even when the first succeeds. Both use address `0x37`, subaddress
-`0x51` and payload `84 03 60 00 11 C9` (VCP feature `0x60`).
+### macOS · Apple Silicon
 
-The prototype reported USB-C as `0x1B1B`. The CLI uses the low byte of
-the validated reply. It sends `82 01 60 DC`, waits 50 ms and reads 11 bytes
-at offset `0x51`. A reply starting with `6E 80 BE` is a complete null
-message with no input value.
-
-The Rust CLI subsequently read USB-C (0x1B) successfully. The cause of the
-earlier null reply remains unknown. Both default and custom shortcuts
-worked for switching from USB-C to HDMI 1.
-
-## Verify inputs
-
-Preview a packet without accessing the monitor with
-`./target/release/monctl --dry-run input hdmi1`. Replace `hdmi1` with
-`hdmi2`, `dp` or `usb-c` to check the other packets.
-
-Rust hardware switching still needs confirmation for HDMI 2, DisplayPort
-and USB-C. Before testing a connected source, make sure you can return
-using the monitor controls. Run the command without `--dry-run` and check
-video, keyboard and mouse on the destination. Reading USB-C while already
-connected does not establish that switching back to USB-C works.
-
-## Global shortcut on Apple Silicon
-
-For a Mac on USB-C and a second computer on HDMI 1, quit KVM 3 if it
-still owns Control–Option–B. Start the listener in Terminal with
+Open `monctl-gui.app`. To build it, install Rust
+and Xcode Command Line Tools. Run these commands from the repository root.
 
 ```sh
-./target/release/monctl hotkey hdmi1
+./package-macos.sh
+open target/release/monctl-gui.app
 ```
 
-Release Control–Option–B to switch to HDMI 1. Keep Terminal open.
-Ctrl+C stops the listener. To choose a different shortcut, run
-`./target/release/monctl hotkey hdmi1 ctrl+shift+j` instead. Use one
-physical A–Z key (US layout) with ctrl, option or cmd, plus optional shift.
+The Mac selects a unique Dell U3421WE by default. To choose a display and
+a custom shortcut for one session, quit the app and launch it from Terminal.
 
-Once the keyboard moves to the other computer, the Mac cannot receive
-that keyboard's shortcut. Return to USB-C using the monitor controls
-or a switch command on the other computer.
+```sh
+./target/release/monctl-gui --display 1 ctrl+shift+j
+```
 
-## Menu bar app
+### Windows · x64
 
-On Apple Silicon with Rust and Xcode Command Line Tools installed, run
-`./package-macos.sh` and open `target/release/monctl.app` in Finder.
-The bundle is signed locally for testing. Quit any existing hotkey listener
-first so the app can register Control–Option–B.
+Extract `monctl-windows-x64.zip` and run `monctl-gui.exe`. If the blue
+monitor icon is hidden, expand the notification area.
 
-Click **monctl** in the menu bar to check the current input, switch to
-HDMI 1 or USB-C, or quit. Reopen the menu to see the last command result.
-The app does not poll the monitor. The shortcut requests HDMI 1. If the
-shortcut is unavailable, the menu still works.
+**Automatic** selects the only monitor, even if Windows calls it
+**Generic PnP Monitor**. With multiple monitors, it looks for a unique
+U3421WE. Choose a numbered display in the tray menu to override automatic
+selection until you quit.
 
-For a custom shortcut, quit the app and run
-`./target/release/monctl menu ctrl+shift+j`. To select a particular
-display use `./target/release/monctl --display 1 menu`.
+With Rust and the MSVC build tools installed, build and launch the app from PowerShell.
 
-The native AppKit menu in `src/menu.m` is linked into the Rust executable.
-It runs that same executable with CLI arguments for each display operation.
+```powershell
+cargo build --locked --release --workspace
+.\target\release\monctl-gui.exe
+```
 
-The menu and its shortcut use `input <source> --if-needed`. They query
-the monitor first and skip the write if the source is already active or
-the read fails. For a DDC null reply, the reader tries again after 200 ms
-and then 500 ms. Each retry sends two Get VCP requests 65 ms apart
-before reading once, 50 ms after the second request. This recovered
-USB-C reads on the U3421WE when isolated queries repeatedly returned
-null. These requests do not change inputs.
+## Command line
 
-If the input remains unknown, check again once the
-display settles. Plain CLI writes and the standalone hotkey command
-still send the request directly.
+The examples assume `monctl` is on your PATH. From the build directory,
+use `./monctl` on macOS or `.\monctl.exe` in PowerShell.
+
+| Command | Action |
+| --- | --- |
+| `monctl list` | List monitors and their display numbers |
+| `monctl input` | Read the current input |
+| `monctl input hdmi1` | Switch to HDMI 1 |
+| `monctl --display 1 input usb-c` | Switch display 1 to USB-C |
+| `monctl input dp --if-needed` | Switch to DisplayPort only if a read confirms another input is active |
+| `monctl --dry-run input hdmi2` | Preview the DDC/CI packet without contacting the monitor |
+| `monctl hotkey usb-c ctrl+shift+j` | Listen for a custom shortcut until you press Ctrl+C |
+
+The CLI accepts `hdmi1`, `hdmi2`, `dp`, and `usb-c`. Available inputs depend
+on the monitor. Run `monctl --help` for the commands on your platform.
+
+## Troubleshooting
+
+- **Shortcut unavailable** — Quit any other app or listener using the same
+  shortcut. The tray menu still works without the shortcut.
+- **Wrong display** — Run `monctl list` and select the display by number.
+  Check the number again after reconnecting displays.
+- **Input unknown** — Check that DDC/CI is enabled. The Mac app reads the
+  input before switching and skips the switch if that read fails. The Windows
+  app and plain `monctl input <source>` commands send the request directly.
+  A sent request alone does not confirm that the monitor changed inputs.
 
 ## Rust workspace
 
-- `monctl-core` in `core/` owns display selection, DDC/CI packets, retries
-  and input switching. The Apple Silicon IOKit backend lives in
-  `core/src/macos.rs`. Run `cargo test -p monctl-core` to test it without
-  building the menu.
-- `monctl` owns CLI parsing, output, shortcuts and the current AppKit menu.
-  Future GUI clients can depend on `monctl-core` directly. Discover and
-  use displays on a worker thread because monitor calls are synchronous.
-
-Run `cargo test --workspace` to test both packages.
-
-## FastFrame tray preview (Apple Silicon)
-
-Build the separate Rust menu with `./package-macos.sh --fastframe`.
-Quit the original menu or CLI listener to free Control–Option–B, then run
-`open target/release/monctl-gui.app`. Look for the monitor icon in the
-menu bar. The original `monctl.app` remains available.
-
-The GUI uses fastframe-tray v0.20.0 from GitHub and calls monctl-core
-directly on a worker thread. Cargo needs network access for the initial
-dependency fetch. Build just the GUI with `cargo build -p monctl-gui`.
-
-The checkmark represents the last confirmed input. Startup and **Check
-current input** read the display. After a switch request, check again
-to confirm the new source. There is no background polling. The HDMI 1
-shortcut and both menu actions use the checked switching path.
-
-For a custom display and shortcut, quit the GUI and run
-`cargo run -p monctl-gui -- --display 1 ctrl+shift+j`. Options apply to
-that launch only. Quit from the menu to release the shortcut.
+| Package | Responsibility |
+| --- | --- |
+| [monctl](src/) | Command-line interface |
+| [monctl-gui](gui/) | FastFrame menu bar and system tray |
+| [monctl-core](core/) | Display selection and monitor control via macOS IOKit or Windows DXVA2 |
+| [monctl-hotkey](hotkey/) | Shortcut parsing and platform listeners |

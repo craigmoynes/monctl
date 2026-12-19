@@ -75,7 +75,7 @@ pub(crate) fn discover() -> Result<Vec<(Owned, bool)>, String> {
     Ok(devices)
 }
 
-impl crate::Transport for Owned {
+impl crate::ddc::Transport for Owned {
     fn write(&self, buf: &mut [u8]) -> Result<(), String> {
         unsafe {
             check(IOAVServiceWriteI2C(
