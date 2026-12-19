@@ -34,3 +34,16 @@ For a different shortcut, quit the tray and leave this running instead:
   .\monctl.exe --display 1 hotkey usb-c ctrl+shift+j
 
 Press Ctrl+C to stop. The two executables can each run independently.
+
+Signed updates
+
+Keep the trusted update-monctl.ps1 from your signing Mac outside the ZIP.
+Close any older portable copy before the first install. Put the ZIP next
+to the updater, then run the updater in PowerShell as your normal user.
+
+  .\update-monctl.ps1 -VerifyOnly
+  .\update-monctl.ps1
+
+The updater verifies the signed release against its embedded certificate
+fingerprint, installs both programs in %LOCALAPPDATA%\monctl and starts
+the tray. Reuse that updater for subsequent ZIPs from the same signer.

@@ -48,7 +48,10 @@ a custom shortcut for one session, quit the app and launch it from Terminal.
 
 ### Windows · x64
 
-Extract `monctl-windows-x64.zip` and run `monctl-gui.exe`. If the blue
+For signed builds, follow the [Windows updater setup](scripts/signing.md).
+Keep the verified updater and replace just the ZIP for each release.
+
+For portable use, extract `monctl-windows-x64.zip` and run `monctl-gui.exe`. If the blue
 monitor icon is hidden, expand the notification area.
 
 **Automatic** selects the only monitor, even if Windows calls it
