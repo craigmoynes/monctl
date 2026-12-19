@@ -1,6 +1,9 @@
 use std::process::ExitCode;
 
-const HELP: &str = "monctl list | monctl [--display N] input [hdmi1|hdmi2|dp|usb-c]";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod hotkey;
+
+const HELP: &str = "monctl list | monctl [--display N] input [hdmi1|hdmi2|dp|usb-c]\nmonctl --dry-run input <hdmi1|hdmi2|dp|usb-c>\nmonctl [--display N] hotkey <input> [ctrl+option+b]";
 
 fn packet(input: u8) -> [u8; 6] {
     let mut data = [0x84, 3, 0x60, 0, input, 0];
@@ -19,11 +22,33 @@ fn decode(reply: [u8; 11]) -> Result<u8, String> {
     Ok(reply[9])
 }
 
+const INPUTS: [(&str, u8, &str); 4] = [
+    ("hdmi1", 0x11, "HDMI 1"),
+    ("hdmi2", 0x12, "HDMI 2"),
+    ("dp", 0x0f, "DP"),
+    ("usb-c", 0x1b, "USB-C"),
+];
+
+fn input_code(name: &str) -> Result<u8, String> {
+    INPUTS.iter().find(|entry| entry.0 == name)
+        .map(|entry| entry.1).ok_or_else(|| HELP.to_owned())
+}
+
+fn input_name(code: u8) -> &'static str {
+    INPUTS.iter().find(|entry| entry.1 == code)
+        .map_or("Unknown", |entry| entry.2)
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut args: Vec<_> = args.iter().map(String::as_str).collect();
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!("{HELP}");
+        return Ok(());
+    }
+    if let ["--dry-run", "input", name] = args.as_slice() {
+        let code = input_code(name)?;
+        println!("{} ({code:#04x}) packet {:02X?} (dry run)", input_name(code), packet(code));
         return Ok(());
     }
     let mut id = None;
@@ -33,11 +58,13 @@ fn run() -> Result<(), String> {
     }
     let input = match args.as_slice() {
         ["list"] if id.is_none() => return platform::execute(None, true, None),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        ["hotkey", name] | ["hotkey", name, _] => {
+            let combo = args.get(2).copied().unwrap_or("ctrl+option+b");
+            return hotkey::listen(id, input_code(name)?, combo);
+        }
         ["input"] => None,
-        ["input", "hdmi1"] => Some(17),
-        ["input", "hdmi2"] => Some(18),
-        ["input", "dp"] => Some(15),
-        ["input", "usb-c"] => Some(27),
+        ["input", name] => Some(input_code(name)?),
         _ => return Err(HELP.into()),
     };
     platform::execute(id, false, input)
@@ -141,7 +168,7 @@ mod platform {
             let mut reply = [0; 11];
             unsafe { check(IOAVServiceReadI2C(a, 0x37, 0x51, reply.as_mut_ptr(), 11))?; }
             let code = super::decode(reply)?;
-            let name = match code { 15 => "DP", 17 => "HDMI 1", 18 => "HDMI 2", 27 => "USB-C", _ => "Unknown" };
+            let name = super::input_name(code);
             println!("{name} ({code:#04x})");
         }
         Ok(())
@@ -149,7 +176,24 @@ mod platform {
 }
 
 #[test]
-fn hdmi_one() { assert_eq!(packet(17), [0x84, 3, 0x60, 0, 17, 0xc9]); }
+fn input_packets_and_labels() {
+    for (arg, code, checksum, label) in [
+        ("hdmi1", 0x11, 0xc9, "HDMI 1"),
+        ("hdmi2", 0x12, 0xca, "HDMI 2"),
+        ("dp", 0x0f, 0xd7, "DP"),
+        ("usb-c", 0x1b, 0xc3, "USB-C"),
+    ] {
+        assert_eq!(input_code(arg), Ok(code));
+        assert_eq!(packet(code), [0x84, 3, 0x60, 0, code, checksum]);
+        assert_eq!(input_name(code), label);
+    }
+}
+
+#[test]
+fn unknown_input() {
+    assert!(input_code("hdmi3").is_err());
+    assert_eq!(input_name(0xff), "Unknown");
+}
 
 #[test]
 fn dell_reply() {

@@ -32,5 +32,38 @@ write even when the first succeeds. Both use address `0x37`, subaddress
 The prototype reported USB-C as `0x1B1B`. The CLI uses the low byte of
 the validated reply. It sends `82 01 60 DC`, waits 50 ms and reads 11 bytes
 at offset `0x51`. A reply starting with `6E 80 BE` is a complete null
-message with no input value. During Rust testing, discovery worked but
-neither offset `0x51` nor `0x00` produced an input value at 50 or 120 ms.
+message with no input value.
+
+The Rust CLI subsequently read USB-C (0x1B) successfully. The cause of the
+earlier null reply remains unknown. Both default and custom shortcuts
+worked for switching from USB-C to HDMI 1.
+
+## Verify inputs
+
+Preview a packet without accessing the monitor with
+`./target/release/monctl --dry-run input hdmi1`. Replace `hdmi1` with
+`hdmi2`, `dp` or `usb-c` to check the other packets.
+
+Rust hardware switching still needs confirmation for HDMI 2, DisplayPort
+and USB-C. Before testing a connected source, make sure you can return
+using the monitor controls. Run the command without `--dry-run` and check
+video, keyboard and mouse on the destination. Reading USB-C while already
+connected does not establish that switching back to USB-C works.
+
+## Global shortcut on Apple Silicon
+
+For a Mac on USB-C and a second computer on HDMI 1, quit KVM 3 if it
+still owns Control–Option–B. Start the listener in Terminal with
+
+```sh
+./target/release/monctl hotkey hdmi1
+```
+
+Release Control–Option–B to switch to HDMI 1. Keep Terminal open.
+Ctrl+C stops the listener. To choose a different shortcut, run
+`./target/release/monctl hotkey hdmi1 ctrl+shift+j` instead. Use one
+physical A–Z key (US layout) with ctrl, option or cmd, plus optional shift.
+
+Once the keyboard moves to the other computer, the Mac cannot receive
+that keyboard's shortcut. Return to USB-C using the monitor controls
+or a switch command on the other computer.
