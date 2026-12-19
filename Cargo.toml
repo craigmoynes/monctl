@@ -9,7 +9,7 @@ strip = "symbols"
 lto = "thin"
 
 [workspace]
-members = ["core"]
+members = ["core", "gui"]
 default-members = [".", "core"]
 resolver = "2"
 

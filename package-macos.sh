@@ -1,19 +1,24 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-cargo build --release
+case "${1:-}" in
+    "") name=monctl; manifest=Cargo.toml ;;
+    --fastframe) name=monctl-gui; manifest=gui/Cargo.toml ;;
+    *) echo "Usage: $0 [--fastframe]" >&2; exit 2 ;;
+esac
+cargo build --release -p "$name"
 dir="${CARGO_TARGET_DIR:-target}/release"
-app="$dir/monctl.app"
+app="$dir/$name.app"
 mkdir -p "$app/Contents/MacOS"
-install -m 755 "$dir/monctl" "$app/Contents/MacOS/monctl"
+install -m 755 "$dir/$name" "$app/Contents/MacOS/$name"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>monctl</string>
-<key>CFBundleIdentifier</key><string>com.craigmoynes.monctl</string>
-<key>CFBundleName</key><string>monctl</string>
+<key>CFBundleExecutable</key><string>$name</string>
+<key>CFBundleIdentifier</key><string>com.craigmoynes.$name</string>
+<key>CFBundleName</key><string>$name</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$(awk -F'"' '/^version =/ {print $2; exit}' Cargo.toml)</string>
+<key>CFBundleShortVersionString</key><string>$(awk -F'"' '/^version =/ {print $2; exit}' "$manifest")</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST

@@ -110,3 +110,23 @@ still send the request directly.
   use displays on a worker thread because monitor calls are synchronous.
 
 Run `cargo test --workspace` to test both packages.
+
+## FastFrame tray preview (Apple Silicon)
+
+Build the separate Rust menu with `./package-macos.sh --fastframe`.
+Quit the original menu or CLI listener to free Control–Option–B, then run
+`open target/release/monctl-gui.app`. Look for the monitor icon in the
+menu bar. The original `monctl.app` remains available.
+
+The GUI uses fastframe-tray v0.20.0 from GitHub and calls monctl-core
+directly on a worker thread. Cargo needs network access for the initial
+dependency fetch. Build just the GUI with `cargo build -p monctl-gui`.
+
+The checkmark represents the last confirmed input. Startup and **Check
+current input** read the display. After a switch request, check again
+to confirm the new source. There is no background polling. The HDMI 1
+shortcut and both menu actions use the checked switching path.
+
+For a custom display and shortcut, quit the GUI and run
+`cargo run -p monctl-gui -- --display 1 ctrl+shift+j`. Options apply to
+that launch only. Quit from the menu to release the shortcut.
