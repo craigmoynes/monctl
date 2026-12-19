@@ -36,14 +36,18 @@ fn update(busy: bool, text: &str, active: Option<u8>) {
     });
 }
 
-fn request(action: &'static str) {
+fn request(action: &'static str, from_hotkey: bool) {
     let Some(display) = STATE.with_borrow(|s| s.as_ref().filter(|s| !s.busy).map(|s| s.display))
     else {
         return;
     };
     update(true, "Checking input…", None);
     std::thread::spawn(move || {
-        let result = execute(display, action);
+        let result = if from_hotkey && !monctl_hotkey::wait_for_modifiers() {
+            Err("Shortcut held too long. Switch cancelled.".into())
+        } else {
+            execute(display, action)
+        };
         DispatchQueue::main().exec_async(move || match result {
             Ok((message, active)) => update(false, &message, active),
             Err(error) => update(false, &error, None),
@@ -79,7 +83,7 @@ fn events() {
             Event::Menu("quit") => {
                 NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).terminate(None)
             }
-            Event::Menu(id @ ("check" | "hdmi1" | "usb-c")) => request(id),
+            Event::Menu(id @ ("check" | "hdmi1" | "usb-c")) => request(id, false),
             _ => {}
         }
     }
@@ -109,7 +113,7 @@ extern "C" {
     ) -> i32;
 }
 extern "C" fn shortcut(_: Handle, _: Handle, _: Handle) -> i32 {
-    DispatchQueue::main().exec_async(|| request("hdmi1"));
+    DispatchQueue::main().exec_async(|| request("hdmi1", true));
     0
 }
 
@@ -193,7 +197,7 @@ pub fn run() -> Result<(), String> {
             display,
         })
     });
-    request("check");
+    request("check", false);
     app.run();
     Ok(())
 }

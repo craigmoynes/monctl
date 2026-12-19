@@ -108,7 +108,9 @@ pub fn run(combo: &str, ready: impl FnOnce(), mut pressed: impl FnMut()) -> Resu
         unsafe {
             ReleaseEvent(event);
         }
-        pressed();
+        if wait_for_modifiers() {
+            pressed();
+        }
     }
 }
 
@@ -119,4 +121,18 @@ fn shortcuts() {
     for bad in ["b", "shift+b", "ctrl+ctrl+b", "ctrl+", "ctrl+bb", "bad+b"] {
         assert!(parse(bad).is_err());
     }
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceFlagsState(state: i32) -> u64;
+}
+
+/// Carbon reports the letter release separately from the modifiers.
+pub fn wait_for_modifiers() -> bool {
+    const HID_SYSTEM_STATE: i32 = 1;
+    const SHIFT_CTRL_OPTION_COMMAND: u64 = 0xf << 17;
+    super::wait_for_release(|| unsafe {
+        CGEventSourceFlagsState(HID_SYSTEM_STATE) & SHIFT_CTRL_OPTION_COMMAND != 0
+    })
 }

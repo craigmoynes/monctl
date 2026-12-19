@@ -1,7 +1,8 @@
 use std::{io, ptr::null_mut};
 use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{
-        RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+        GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+        MOD_SHIFT, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     },
     WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY},
 };
@@ -62,7 +63,16 @@ pub fn run(combo: &str, ready: impl FnOnce(), mut pressed: impl FnMut()) -> Resu
         match unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } {
             -1 => return Err(io::Error::last_os_error().to_string()),
             0 => break,
-            _ if msg.message == WM_HOTKEY && msg.wParam == 1 => pressed(),
+            _ if msg.message == WM_HOTKEY && msg.wParam == 1 => {
+                // WM_HOTKEY fires on key-down. Generic modifier codes cover both sides.
+                let keys = [key as u16, VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN];
+                if super::wait_for_release(|| {
+                    keys.iter()
+                        .any(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) < 0 })
+                }) {
+                    pressed();
+                }
+            }
             _ => {}
         }
     }

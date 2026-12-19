@@ -15,6 +15,9 @@ and run `monctl-gui` on both computers.
 | macOS | Control + Option + B | Windows on HDMI 1 |
 | Windows | Ctrl + Alt + B | Mac on USB-C |
 
+Release all shortcut keys to switch. Holding a modifier for five seconds
+cancels the request so the KVM can stay connected until key-up.
+
 To use the menu, click the monitor icon in the macOS menu bar or right-click
 it in the Windows notification area. Choose an input or **Check current input**
 to see what the monitor reports.
